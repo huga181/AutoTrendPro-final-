@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07101f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AutoTrade Pro">
+<link rel="manifest" href="./manifest.json">
+<title>AutoTrade Pro v3.9</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#060b16;color:#eef4ff;font-family:Arial,sans-serif}
+.wrap{max-width:760px;margin:auto;padding:24px 16px 80px}.hero{padding:18px 0 8px}
+.logo{width:82px;height:82px;border-radius:24px;background:#182c67;border:1px solid #3557bd;display:grid;place-items:center;font-size:42px}
+h1{font-size:32px;margin:20px 0 8px}.muted{color:#9eabc3;line-height:1.5}
+.card{background:#10192a;border:1px solid #283650;border-radius:20px;padding:20px;margin-top:16px}
+h2{margin:0 0 10px}.field{margin-top:12px}
+.field input,.field select{width:100%;padding:16px;border-radius:14px;border:1px solid #30415f;background:#091221;color:#fff;font-size:17px}
+button{width:100%;padding:16px;border:0;border-radius:15px;background:#2d6df6;color:#fff;font-size:17px;font-weight:700;margin-top:14px}
+button.secondary{background:#1d2a41}.status{margin-top:14px;padding:13px;border-radius:12px;background:#17233a;color:#b9c7df;white-space:pre-wrap}
+.ok{color:#70e5a2}.err{color:#ff9a9a}.small{font-size:13px}.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="hero">
+<div class="logo">⚡</div>
+<div class="muted" style="margin-top:20px">AUTOTRADE PRO • v3.9 • OAUTH 2.0</div>
+<h1>Secure Deriv Connection</h1>
+<div class="muted">OAuth 2.0 Authorization Code + PKCE. Your Deriv password and client secret are never requested here.</div>
+</div>
+
+<section class="card">
+<h2>Layer 1 — App Access</h2>
+<div class="muted">Create a local 4–8 digit PIN. It stays on this device.</div>
+<div class="field"><input id="pin1" type="password" inputmode="numeric" maxlength="8" placeholder="Create PIN"></div>
+<div class="field"><input id="pin2" type="password" inputmode="numeric" maxlength="8" placeholder="Confirm PIN"></div>
+<button id="unlock">Unlock AutoTrade Pro</button>
+<button id="reset" class="secondary">Reset local lock</button>
+<div id="lockStatus" class="status">Locked.</div>
+</section>
+
+<section id="layer2" class="card hidden">
+<h2>Layer 2 — Deriv OAuth 2.0</h2>
+<div class="muted">Use Demo / Virtual first. Complete Deriv sign-in and consent, then you will return automatically.</div>
+<div class="field">
+<select id="mode"><option value="demo">Demo / Virtual</option><option value="real">Real</option></select>
+</div>
+<label style="display:block;margin-top:16px"><input id="understand" type="checkbox" checked> I understand that Real mode uses live money.</label>
+<button id="connect">🔐 Connect with Deriv</button>
+<button id="public" class="secondary">Continue with public market data only</button>
+<button id="install" class="secondary">📲 Install AutoTrade Pro</button>
+<div id="oauthStatus" class="status">Ready.</div>
+<div class="small muted" style="margin-top:12px">OAuth callback: <span id="callback"></span></div>
+</section>
+</div>
+
+<script src="./config.js"></script>
+<script>
+(() => {
+const $=id=>document.getElementById(id), cfg=window.ATP_OAUTH;
+$("callback").textContent=cfg.redirectUri;
+let deferredInstall=null;
+function status(el,msg,cls=""){el.textContent=msg;el.className="status "+cls}
+
+window.addEventListener("beforeinstallprompt",e=>{
+  e.preventDefault(); deferredInstall=e;
+  $("install").textContent="📲 Install AutoTrade Pro";
+});
+
+window.addEventListener("appinstalled",()=>{
+  deferredInstall=null;
+  $("install").textContent="✅ AutoTrade Pro installed";
+});
+
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("./sw.js",{scope:"./"}).catch(()=>{});
+}
+
+$("install").onclick=async()=>{
+  if(deferredInstall){
+    deferredInstall.prompt();
+    await deferredInstall.userChoice;
+    deferredInstall=null;
+  }else{
+    status($("oauthStatus"),"Chrome did not expose the install prompt yet. Open Chrome ⋮ → Add to home screen / Install app. If it still does not appear, wait for the GitHub Pages update to finish, then reopen this page.");
+  }
+};
+
+$("unlock").onclick=()=>{
+  const a=$("pin1").value.trim(),b=$("pin2").value.trim();
+  if(!/^\d{4,8}$/.test(a)) return status($("lockStatus"),"PIN must contain 4–8 digits.","err");
+  if(a!==b) return status($("lockStatus"),"The two PINs do not match.","err");
+  localStorage.setItem("atp_pin_set","1");
+  $("layer2").classList.remove("hidden");
+  status($("lockStatus"),"Layer 1 unlocked. Choose how you want to connect.","ok");
+};
+
+$("reset").onclick=()=>{
+  localStorage.removeItem("atp_pin_set");
+  $("layer2").classList.add("hidden");
+  $("pin1").value=""; $("pin2").value="";
+  status($("lockStatus"),"Local lock reset.");
+};
+
+if(localStorage.getItem("atp_pin_set")==="1"){
+  $("layer2").classList.remove("hidden");
+  status($("lockStatus"),"Layer 1 unlocked. Choose how you want to connect.","ok");
+}
+
+async function challenge(v){
+  const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v));
+  let s=""; for(const b of new Uint8Array(d)) s+=String.fromCharCode(b);
+  return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+}
+function verifier(){
+  const b=crypto.getRandomValues(new Uint8Array(64));
+  const c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+  return Array.from(b,x=>c[x%c.length]).join("");
+}
+function state(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,"0")).join("");
+}
+
+$("connect").onclick=async()=>{
+  try{
+    if(!cfg.clientId) throw Error("Deriv Client ID is missing.");
+    const v=verifier(), st=state(), ch=await challenge(v);
+    sessionStorage.setItem("atp_pkce_verifier",v);
+    sessionStorage.setItem("atp_oauth_state",st);
+    sessionStorage.setItem("atp_mode",$("mode").value);
+    sessionStorage.setItem("atp_started_at",String(Date.now()));
+
+    const u=new URL("https://auth.deriv.com/oauth2/auth");
+    u.searchParams.set("response_type","code");
+    u.searchParams.set("client_id",cfg.clientId);
+    u.searchParams.set("redirect_uri",cfg.redirectUri);
+    u.searchParams.set("scope",cfg.scope);
+    u.searchParams.set("state",st);
+    u.searchParams.set("code_challenge",ch);
+    u.searchParams.set("code_challenge_method","S256");
+
+    status($("oauthStatus"),"Opening Deriv…");
+    location.href=u.toString();
+  }catch(e){
+    status($("oauthStatus"),"Connect failed: "+e.message,"err");
+  }
+};
+
+$("public").onclick=()=>status($("oauthStatus"),"Public market-data mode selected. No Deriv account connection is active.");
+
+if(new URLSearchParams(location.search).get("connected")==="1"){
+  status($("oauthStatus"),"Deriv connected successfully.","ok");
+}
+})();
+</script>
+</body>
+</html>
